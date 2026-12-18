@@ -1,0 +1,70 @@
+name: Compilar APK Android
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - '.github/workflows/build-android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      # Chave de assinatura fixa: criada só na primeira compilação e gravada no repositório,
+      # para que todas as versões do APK tenham a mesma assinatura (atualização por cima).
+      - name: Criar chave de assinatura (só na primeira vez)
+        run: |
+          if [ ! -f keystore/medidor.p12 ]; then
+            mkdir -p keystore
+            keytool -genkeypair -v -storetype PKCS12 -keystore keystore/medidor.p12 \
+              -alias medidor -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass medidorar -keypass medidorar \
+              -dname "CN=Medidor AR, O=AG ENG, C=BR"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add keystore/medidor.p12
+            git commit -m "Chave de assinatura do APK (gerada automaticamente)"
+            git push
+          fi
+
+      - name: Compilar APK
+        run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Renomear
+        run: cp app/build/outputs/apk/release/app-release.apk MedidorAR.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MedidorAR-apk
+          path: android/MedidorAR.apk
+
+      # Link fixo para baixar no celular:
+      # https://github.com/<usuario>/LidarScan/releases/download/android-latest/MedidorAR.apk
+      - name: Publicar na release "android-latest"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete android-latest --yes --cleanup-tag || true
+          gh release create android-latest MedidorAR.apk \
+            --title "Medidor AR – Android (última compilação)" \
+            --notes "Compilação ${GITHUB_RUN_NUMBER} (commit ${GITHUB_SHA::7}). Baixe o MedidorAR.apk no celular e instale." \
+            --prerelease --target "$GITHUB_SHA"
