@@ -10,6 +10,13 @@ Testado para o Motorola moto g53 5G (compatível com ARCore e Depth API).
 - **Pé-direito:** marque um ponto no teto.
 - Salva vários cômodos; exporta **DXF** (metros, camadas PAREDES / COTAS / ABERTURAS / TEXTO) e **CSV** (Excel).
 
+## Nuvem de pontos (v0.2)
+- Modo **Nuvem**: toque em **● GRAVAR** e ande devagar varrendo paredes, piso e teto a 1–2 m. Os pontos aparecem em verde na tela; **■ PAUSAR** para parar.
+- Usa a profundidade do ARCore (Depth API), estimada pela câmera em movimento — não é LiDAR: erro típico de 2 a 5 cm, buracos em paredes lisas.
+- **Ajustes:** Detalhado (1 cm, até 2 m) · Normal (2 cm, até 3 m) · Ambiente grande (3 cm, até 4 m). **Apagar** descarta a nuvem.
+- A nuvem é salva junto com o cômodo (pode salvar só a nuvem, sem cantos). Na tela do cômodo, a planta mostra a nuvem vista de cima.
+- Exporta **LAS 1.2** (ReCap → .rcp → Revit), **PLY** (CloudCompare/Blender) e **XYZ** (texto). Metros, Z para cima, Z = 0 no piso; X/Y coincidem com o DXF do mesmo cômodo exportado sozinho.
+
 ## Precisão
 Entre ±1 e 5 cm, melhor a curta distância. Confira 2–3 medidas com trena.
 
