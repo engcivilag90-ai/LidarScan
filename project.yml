@@ -1,0 +1,21 @@
+name: LidarScan
+options:
+  bundleIdPrefix: com.lidarscan
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  LidarScan:
+    type: application
+    platform: iOS
+    sources:
+      - path: LidarScan
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lidarscan.app
+        PRODUCT_NAME: LidarScan
+        INFOPLIST_FILE: Support/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.0"
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
