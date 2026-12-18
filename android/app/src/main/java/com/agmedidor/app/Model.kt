@@ -46,7 +46,15 @@ data class Room(
     val closed: Boolean,
     val ceilingHeight: Double?,
     val openings: List<Opening>,
+    /** Altura do piso no sistema do ARCore (para alinhar a nuvem: Z = 0 no piso). */
+    val floorY: Double? = null,
+    /** Quantidade de pontos da nuvem gravada (0 = sem nuvem). */
+    val cloudPoints: Int = 0,
 ) {
+    /** Origem da planta no DXF de um cômodo só (canto inferior esquerdo do contorno). */
+    fun planOrigin(): P2 =
+        if (corners.isEmpty()) P2(0.0, 0.0) else P2(corners.minOf { it.x }, corners.minOf { it.y })
+
     val wallCount: Int get() = if (closed) corners.size else (corners.size - 1).coerceAtLeast(0)
 
     fun wall(i: Int): Pair<P2, P2> = corners[i] to corners[(i + 1) % corners.size]
@@ -72,11 +80,12 @@ data class Room(
         }
 
     fun summary(): String {
-        val sb = StringBuilder()
-        if (closed) sb.append("Área ${fmt(area)} m² · ")
-        sb.append("Perímetro ${fmt(perimeter)} m")
-        if (ceilingHeight != null) sb.append(" · Pé-direito ${fmt(ceilingHeight)} m")
-        return sb.toString()
+        val parts = ArrayList<String>()
+        if (closed) parts.add("Área ${fmt(area)} m²")
+        if (wallCount > 0) parts.add("Perímetro ${fmt(perimeter)} m")
+        if (ceilingHeight != null) parts.add("Pé-direito ${fmt(ceilingHeight)} m")
+        if (cloudPoints > 0) parts.add("Nuvem ${String.format(BR, "%,d", cloudPoints)} pts")
+        return parts.joinToString(" · ")
     }
 
     fun toJson(): JSONObject {
@@ -88,6 +97,8 @@ data class Room(
             .put("id", id).put("name", name).put("closed", closed)
             .put("corners", c).put("openings", o)
         if (ceilingHeight != null) j.put("ceiling", ceilingHeight)
+        if (floorY != null) j.put("floorY", floorY)
+        if (cloudPoints > 0) j.put("cloud", cloudPoints)
         return j
     }
 
@@ -102,7 +113,9 @@ data class Room(
             val openings = List(o.length()) { Opening.fromJson(o.getJSONObject(it)) }
             return Room(
                 j.getLong("id"), j.getString("name"), corners, j.getBoolean("closed"),
-                if (j.has("ceiling")) j.getDouble("ceiling") else null, openings
+                if (j.has("ceiling")) j.getDouble("ceiling") else null, openings,
+                if (j.has("floorY")) j.getDouble("floorY") else null,
+                j.optInt("cloud", 0)
             )
         }
     }
@@ -137,6 +150,7 @@ object RoomStore {
 
     fun delete(ctx: Context, id: Long) {
         saveAll(ctx, load(ctx).filter { it.id != id })
+        CloudFiles.file(ctx.filesDir, id).delete()
     }
 
     fun get(ctx: Context, id: Long): Room? = load(ctx).firstOrNull { it.id == id }

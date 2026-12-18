@@ -11,7 +11,7 @@ import android.view.View
 import kotlin.math.abs
 import kotlin.math.hypot
 
-enum class Mode { CANTOS, ABERTURA, PE_DIREITO }
+enum class Mode { CANTOS, ABERTURA, PE_DIREITO, NUVEM }
 
 /** Fotografia do estado da medição, copiada da thread do OpenGL para desenhar por cima da câmera. */
 class Snapshot(
@@ -23,6 +23,9 @@ class Snapshot(
     val openings: List<Pair<FloatArray, FloatArray>>,
     val floorY: Float?,
     val mode: Mode,
+    /** Amostra da nuvem (x, y, z, ...) para a prévia, e quantos pontos ela tem. */
+    val cloud: FloatArray? = null,
+    val cloudN: Int = 0,
 )
 
 /** Desenha mira, cantos, paredes, cotas e aberturas projetando os pontos 3D na tela. */
@@ -47,6 +50,8 @@ class OverlayView(ctx: Context) : View(ctx) {
         val s = source?.invoke()
         val cx = width / 2f
         val cy = height / 2f
+
+        if (s != null && s.cloud != null && s.cloudN > 0) drawCloud(canvas, s.cloud, s.cloudN, s.viewProj)
 
         if (s != null) {
             val floor = s.floorY
@@ -85,6 +90,28 @@ class OverlayView(ctx: Context) : View(ctx) {
         canvas.drawLine(cx, cy - r * 1.6f, cx, cy - r * 0.5f, cross)
         canvas.drawLine(cx, cy + r * 0.5f, cx, cy + r * 1.6f, cross)
         canvas.drawCircle(cx, cy, 2.5f * density, cross)
+    }
+
+    private val cloudPaint = Paint().apply { color = Color.argb(200, 0, 255, 140); strokeWidth = 3 * density }
+    private var screenBuf = FloatArray(0)
+
+    /** Prévia da nuvem: projeta a amostra de pontos (sem alocar por ponto). */
+    private fun drawCloud(canvas: Canvas, c: FloatArray, n: Int, m: FloatArray) {
+        if (screenBuf.size < n * 2) screenBuf = FloatArray(n * 2)
+        var k = 0
+        val w = width.toFloat()
+        val h = height.toFloat()
+        for (i in 0 until n) {
+            val x = c[i * 3]; val y = c[i * 3 + 1]; val z = c[i * 3 + 2]
+            val cw = m[3] * x + m[7] * y + m[11] * z + m[15]
+            if (cw <= 0.05f) continue
+            val sx = (m[0] * x + m[4] * y + m[8] * z + m[12]) / cw
+            val sy = (m[1] * x + m[5] * y + m[9] * z + m[13]) / cw
+            if (sx < -1f || sx > 1f || sy < -1f || sy > 1f) continue
+            screenBuf[k++] = (sx + 1f) / 2f * w
+            screenBuf[k++] = (1f - sy) / 2f * h
+        }
+        if (k > 0) canvas.drawPoints(screenBuf, 0, k, cloudPaint)
     }
 
     private fun drawOpening(canvas: Canvas, a: FloatArray, b: FloatArray, vp: FloatArray, paint: Paint) {

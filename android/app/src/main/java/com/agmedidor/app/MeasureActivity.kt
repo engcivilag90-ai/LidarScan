@@ -72,6 +72,19 @@ class MeasureActivity : Activity(), GLSurfaceView.Renderer {
     private val undo = ArrayList<String>()
     private var lastStatusUpdate = 0L
 
+    // ---- Nuvem de pontos (Depth API) ----
+    private val cloud = CloudAccumulator()
+    @Volatile private var recording = false
+    private var lastIntegrate = 0L
+    private var preset = 1
+    private val presets = listOf(
+        Triple("Detalhado (1 cm, até 2 m)", 0.01f, 2.0f) to 180,
+        Triple("Normal (2 cm, até 3 m)", 0.02f, 3.0f) to 128,
+        Triple("Ambiente grande (3 cm, até 4 m)", 0.03f, 4.0f) to 90,
+    )
+    private lateinit var markButton: Button
+    private lateinit var undoButton: Button
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -123,6 +136,7 @@ class MeasureActivity : Activity(), GLSurfaceView.Renderer {
             Mode.CANTOS to button("Cantos") { setMode(Mode.CANTOS) },
             Mode.ABERTURA to button("Porta/Janela") { setMode(Mode.ABERTURA) },
             Mode.PE_DIREITO to button("Pé-direito") { setMode(Mode.PE_DIREITO) },
+            Mode.NUVEM to button("Nuvem") { setMode(Mode.NUVEM) },
         )
         mb.values.forEach { modes.addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
         modeButtons = mb
@@ -134,8 +148,10 @@ class MeasureActivity : Activity(), GLSurfaceView.Renderer {
             setBackgroundColor(Color.rgb(21, 101, 192))
             setTextColor(Color.WHITE)
         }
+        markButton = mark
         closeButton = button("Fechar") { closeContour() }
-        actions.addView(button("Desfazer") { undoLast() }, LinearLayout.LayoutParams(0, dp(56), 1f))
+        undoButton = button("Desfazer") { undoLast() }
+        actions.addView(undoButton, LinearLayout.LayoutParams(0, dp(56), 1f))
         actions.addView(mark, LinearLayout.LayoutParams(0, dp(56), 1.6f).apply { setMargins(dp(4), 0, dp(4), 0) })
         actions.addView(closeButton, LinearLayout.LayoutParams(0, dp(56), 1f))
         actions.addView(button("Salvar") { askSave() }, LinearLayout.LayoutParams(0, dp(56), 1f))
@@ -154,8 +170,73 @@ class MeasureActivity : Activity(), GLSurfaceView.Renderer {
                 undo.remove("A")
             }
         }
+        if (m != Mode.NUVEM) recording = false
         modeButtons.forEach { (k, b) -> b.alpha = if (k == m) 1f else 0.5f }
+        refreshButtons()
         updateStatus()
+    }
+
+    private fun refreshButtons() {
+        val m = synchronized(lock) { mode }
+        if (m == Mode.NUVEM) {
+            markButton.text = if (recording) "■ PAUSAR" else "● GRAVAR"
+            markButton.setBackgroundColor(if (recording) Color.rgb(198, 40, 40) else Color.rgb(21, 101, 192))
+            closeButton.text = "Ajustes"
+            undoButton.text = "Apagar"
+        } else {
+            markButton.text = "＋ MARCAR"
+            markButton.setBackgroundColor(Color.rgb(21, 101, 192))
+            closeButton.text = "Fechar"
+            undoButton.text = "Desfazer"
+        }
+    }
+
+    private fun cloudCount(): Int = synchronized(cloud) { cloud.count }
+
+    private fun toggleRecording() {
+        if (!depthOn) {
+            toast("Este aparelho não oferece a Depth API do ARCore: a nuvem de pontos não está disponível.")
+            return
+        }
+        recording = !recording
+        refreshButtons()
+        updateStatus()
+    }
+
+    private fun clearCloud() {
+        if (cloudCount() == 0) return
+        recording = false
+        AlertDialog.Builder(this)
+            .setTitle("Apagar a nuvem gravada?")
+            .setMessage("Os cantos, portas e janelas marcados continuam.")
+            .setPositiveButton("Apagar") { _, _ ->
+                synchronized(cloud) { cloud.reset() }
+                refreshButtons(); updateStatus()
+            }
+            .setNegativeButton("Cancelar") { _, _ -> refreshButtons() }
+            .show()
+    }
+
+    private fun cloudSettings() {
+        if (cloudCount() > 0) {
+            toast("Apague a nuvem atual para trocar o ajuste.")
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Ajuste da nuvem")
+            .setSingleChoiceItems(presets.map { it.first.first }.toTypedArray(), preset) { dlg, which ->
+                preset = which
+                val (p, conf) = presets[which]
+                synchronized(cloud) {
+                    cloud.voxel = p.second
+                    cloud.maxDepth = p.third
+                    cloud.minConfidence = conf
+                }
+                dlg.dismiss()
+                updateStatus()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
@@ -163,6 +244,10 @@ class MeasureActivity : Activity(), GLSurfaceView.Renderer {
     // ------------------------------------------------------------------ Ações
 
     private fun mark() {
+        if (synchronized(lock) { mode } == Mode.NUVEM) {
+            toggleRecording()
+            return
+        }
         val msg: String? = synchronized(lock) {
             val h = hit ?: return@synchronized "Mire numa superfície (mira verde) antes de marcar."
             when (mode) {
@@ -186,6 +271,7 @@ class MeasureActivity : Activity(), GLSurfaceView.Renderer {
                     else if (h[1] - f < 1.5f) "Esse ponto está baixo demais para ser o teto. Mire no teto."
                     else { ceilingY = h[1]; undo.add("H"); null }
                 }
+                Mode.NUVEM -> null
             }
         }
         if (msg != null) toast(msg)
@@ -193,6 +279,10 @@ class MeasureActivity : Activity(), GLSurfaceView.Renderer {
     }
 
     private fun closeContour() {
+        if (synchronized(lock) { mode } == Mode.NUVEM) {
+            cloudSettings()
+            return
+        }
         val msg: String? = synchronized(lock) {
             when {
                 closed -> "O contorno já está fechado."
@@ -205,6 +295,10 @@ class MeasureActivity : Activity(), GLSurfaceView.Renderer {
     }
 
     private fun undoLast() {
+        if (synchronized(lock) { mode } == Mode.NUVEM) {
+            clearCloud()
+            return
+        }
         synchronized(lock) {
             when (undo.removeLastOrNull()) {
                 "C" -> corners.removeLastOrNull()
@@ -220,10 +314,13 @@ class MeasureActivity : Activity(), GLSurfaceView.Renderer {
 
     private fun askSave() {
         val n = synchronized(lock) { corners.size }
-        if (n < 2) {
-            toast("Marque pelo menos 2 cantos antes de salvar.")
+        val nc = cloudCount()
+        if (n < 2 && nc == 0) {
+            toast("Marque pelo menos 2 cantos ou grave uma nuvem antes de salvar.")
             return
         }
+        recording = false
+        refreshButtons()
         val input = EditText(this).apply {
             setText("Cômodo ${RoomStore.load(this@MeasureActivity).size + 1}")
             selectAll()
@@ -233,16 +330,38 @@ class MeasureActivity : Activity(), GLSurfaceView.Renderer {
             .setView(input)
             .setPositiveButton("Salvar") { _, _ ->
                 val name = input.text.toString().trim().ifEmpty { "Cômodo" }
-                RoomStore.add(this, buildRoom(name))
-                toast("Cômodo salvo.")
-                finish()
+                val id = System.currentTimeMillis()
+                val data = synchronized(cloud) { if (cloud.count > 0) cloud.snapshot() else null }
+                val room = buildRoom(name, id, data?.count ?: 0)
+                if (data == null) {
+                    RoomStore.add(this, room)
+                    toast("Cômodo salvo.")
+                    finish()
+                } else {
+                    val wait = AlertDialog.Builder(this)
+                        .setMessage("Salvando a nuvem (${String.format(java.util.Locale("pt", "BR"), "%,d", data.count)} pontos)...")
+                        .setCancelable(false).show()
+                    Thread {
+                        val err = try {
+                            CloudFiles.write(data, CloudFiles.file(filesDir, id)); null
+                        } catch (e: Exception) { e.message ?: e.javaClass.simpleName }
+                        runOnUiThread {
+                            wait.dismiss()
+                            if (err == null) {
+                                RoomStore.add(this, room)
+                                toast("Cômodo e nuvem salvos.")
+                                finish()
+                            } else toast("Erro ao salvar a nuvem: $err")
+                        }
+                    }.start()
+                }
             }
             .setNegativeButton("Cancelar", null)
             .show()
     }
 
     /** Converte o que foi marcado em 3D (ARCore: Y para cima) para a planta 2D (x, -z). */
-    private fun buildRoom(name: String): Room = synchronized(lock) {
+    private fun buildRoom(name: String, id: Long, cloudN: Int): Room = synchronized(lock) {
         val plan = corners.map { P2(it[0].toDouble(), -it[2].toDouble()) }
         val isClosed = closed && plan.size >= 3
         val wallCount = if (isClosed) plan.size else plan.size - 1
@@ -274,7 +393,7 @@ class MeasureActivity : Activity(), GLSurfaceView.Renderer {
         }
         val c = ceilingY
         val h = if (c != null && floor != null) (c - floor).toDouble() else null
-        Room(System.currentTimeMillis(), name, plan, isClosed, h, ops)
+        Room(id, name, plan, isClosed, h, ops, floor?.toDouble(), cloudN)
     }
 
     private fun along(p: P2, a: P2, b: P2): Double {
@@ -322,19 +441,33 @@ class MeasureActivity : Activity(), GLSurfaceView.Renderer {
                     else sb.append("PÉ-DIREITO: mire no teto e marque.")
                     if (h != null && f != null) sb.append(" · altura na mira: ${fmt((h[1] - f).toDouble())} m")
                 }
+                Mode.NUVEM -> {
+                    val n = cloudCount()
+                    sb.append("NUVEM: ${String.format(java.util.Locale("pt", "BR"), "%,d", n)} pontos")
+                    sb.append(if (recording) " · GRAVANDO" else " · pausado")
+                    sb.append("\nAjuste: ${presets[preset].first.first}")
+                    sb.append(if (!depthOn) "\nEste aparelho não oferece profundidade (Depth API)."
+                    else "\nAnde devagar, varrendo paredes, piso e teto a 1–2 m de distância.")
+                }
             }
             sb.toString()
         }
         status.text = text
-        closeButton.isEnabled = synchronized(lock) { !closed }
+        closeButton.isEnabled = synchronized(lock) { mode == Mode.NUVEM || !closed }
     }
 
-    private fun snapshot(): Snapshot? = synchronized(lock) {
-        Snapshot(
-            viewProj.copyOf(), corners.map { it.copyOf() }, closed, hit?.copyOf(),
-            pending.map { it.copyOf() }, openings.map { it.first.copyOf() to it.second.copyOf() },
-            floorY, mode
-        )
+    private fun snapshot(): Snapshot? {
+        val (pc, pn) = synchronized(cloud) {
+            if (cloud.previewCount == 0) null to 0
+            else cloud.preview.copyOf(cloud.previewCount * 3) to cloud.previewCount
+        }
+        return synchronized(lock) {
+            Snapshot(
+                viewProj.copyOf(), corners.map { it.copyOf() }, closed, hit?.copyOf(),
+                pending.map { it.copyOf() }, openings.map { it.first.copyOf() to it.second.copyOf() },
+                floorY, mode, pc, pn
+            )
+        }
     }
 
     // ------------------------------------------------------------------ Ciclo de vida / ARCore
@@ -482,6 +615,19 @@ class MeasureActivity : Activity(), GLSurfaceView.Renderer {
                 TrackingFailureReason.INSUFFICIENT_FEATURES -> "Pouca textura – aponte para áreas com detalhes"
                 TrackingFailureReason.CAMERA_UNAVAILABLE -> "Câmera indisponível"
                 else -> "Mova o celular devagar para começar"
+            }
+        }
+
+        // Nuvem: integra a profundidade no máximo ~8 vezes por segundo
+        if (recording && cam.trackingState == TrackingState.TRACKING) {
+            val now = System.currentTimeMillis()
+            if (now - lastIntegrate > 120) {
+                lastIntegrate = now
+                synchronized(cloud) { cloud.integrate(frame) }
+                if (cloud.count >= cloud.maxPoints) {
+                    recording = false
+                    runOnUiThread { toast("Limite de pontos atingido. Salve o cômodo."); refreshButtons() }
+                }
             }
         }
 

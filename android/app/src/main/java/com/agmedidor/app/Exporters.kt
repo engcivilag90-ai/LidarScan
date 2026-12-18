@@ -131,20 +131,30 @@ object Csv {
     }
 }
 
-/** Grava o arquivo no cache e abre o "Compartilhar" do Android (WhatsApp, Drive, e-mail...). */
-fun shareFile(activity: Activity, fileName: String, content: String, mime: String) {
+/** Arquivo na pasta de exportação (cache), com nome sem acentos/espaços. */
+fun exportFile(activity: Activity, fileName: String): File {
     val dir = File(activity.cacheDir, "exports").apply { mkdirs() }
     val safe = Normalizer.normalize(fileName, Normalizer.Form.NFD)
         .replace(Regex("\\p{M}"), "")
         .replace(Regex("[^A-Za-z0-9._-]"), "_")
-    val f = File(dir, safe)
+    return File(dir, safe)
+}
+
+/** Grava o arquivo no cache e abre o "Compartilhar" do Android (WhatsApp, Drive, e-mail...). */
+fun shareFile(activity: Activity, fileName: String, content: String, mime: String) {
+    val f = exportFile(activity, fileName)
     f.writeText(content, Charsets.UTF_8)
+    shareExisting(activity, f, mime)
+}
+
+/** Abre o "Compartilhar" para um arquivo já gravado na pasta de exportação. */
+fun shareExisting(activity: Activity, f: File, mime: String) {
     val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", f)
     val send = Intent(Intent.ACTION_SEND).apply {
         type = mime
         putExtra(Intent.EXTRA_STREAM, uri)
-        putExtra(Intent.EXTRA_SUBJECT, safe)
+        putExtra(Intent.EXTRA_SUBJECT, f.name)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
-    activity.startActivity(Intent.createChooser(send, "Enviar $safe"))
+    activity.startActivity(Intent.createChooser(send, "Enviar ${f.name}"))
 }
