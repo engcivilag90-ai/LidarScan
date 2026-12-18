@@ -5,6 +5,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: macos-15
@@ -39,3 +42,15 @@ jobs:
         with:
           name: LidarScan-ipa
           path: LidarScan.ipa
+
+      # Link fixo para baixar sem login:
+      # https://github.com/<usuario>/LidarScan/releases/download/latest/LidarScan.ipa
+      - name: Publicar na release "latest"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest LidarScan.ipa \
+            --title "LidarScan (última compilação)" \
+            --notes "Compilado do commit ${GITHUB_SHA::7}. Instale com o Sideloadly." \
+            --prerelease --target "$GITHUB_SHA"
